@@ -18,7 +18,7 @@ test('health and business catalogue are truthful without external credentials', 
   const { url } = await app(t);
   const health = await fetch(`${url}/api/health`);
   assert.equal(health.status,200);
-  assert.deepEqual(await health.json(),{ok:true,whatsappConfigured:false,aiConfigured:false,demo:true});
+  assert.deepEqual(await health.json(),{ok:true,profile:'lovelyresorts',whatsappConfigured:false,aiConfigured:false,notifications:{email:false,whatsapp:false},demo:true});
   const { businesses } = await (await fetch(`${url}/api/businesses`)).json();
   assert.equal(businesses[0].name,'Lovelyresorts');
   assert.equal(businesses[0].contactPhone,'+919596327355');

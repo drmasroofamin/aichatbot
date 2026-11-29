@@ -12,5 +12,5 @@ if (!config.adminToken && !['127.0.0.1','localhost','::1'].includes(host)) throw
 const store = createStore(process.env.DATABASE_PATH || resolve('.data/vaadi.sqlite'));
 const vite = !config.production ? await (await import('vite')).createServer({ server: { middlewareMode: true }, appType: 'spa' }) : undefined;
 const server = createApp({ store,config,vite });
-server.listen(port,host,() => console.log(`Vaadi running on ${host}:${port} (${config.production ? 'production' : 'development'}). WhatsApp and AI require credentials; guided enquiries work locally.`));
+server.listen(port,host,() => console.log(`${config.profile === 'sunriseai' ? 'SunriseAI enquiry desk' : 'Vaadi'} running on ${host}:${port} (${config.production ? 'production' : 'development'}, profile ${config.profile}). WhatsApp and AI require credentials; guided enquiries work locally.`));
 for (const signal of ['SIGINT','SIGTERM']) process.on(signal,() => { server.close(async () => { await vite?.close(); store.close(); process.exit(0); }); });
