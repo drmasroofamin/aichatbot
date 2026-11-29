@@ -1,0 +1,64 @@
+# SunriseAI WhatsApp enquiry desk on Render.
+# A persistent disk needs a paid web service (the starter plan). The free plan
+# has no disk, so SQLite enquiries would disappear. To run the Lovelyresorts
+# assistant instead, set BOT_PROFILE to lovelyresorts after the service is created.
+services:
+  - type: web
+    name: sunriseai-whatsapp
+    runtime: node
+    plan: starter
+    region: singapore
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    disk:
+      name: sqlite-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: NODE_ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0
+      - key: DATABASE_PATH
+        value: /var/data/vaadi.sqlite
+      - key: BOT_PROFILE
+        value: sunriseai
+      - key: APP_ADMIN_TOKEN
+        generateValue: true
+      - key: WHATSAPP_GRAPH_VERSION
+        value: v23.0
+      - key: OWNER_EMAIL
+        value: sunrisesolution93@gmail.com
+      - key: CALENDLY_URL
+        value: https://calendly.com/sunrisesolution93/30min
+      - key: SMTP_PORT
+        value: "587"
+      - key: OPENAI_MODEL
+        value: gpt-4.1-mini
+      - key: WHATSAPP_ACCESS_TOKEN
+        sync: false
+      - key: WHATSAPP_PHONE_NUMBER_ID
+        sync: false
+      - key: WHATSAPP_APP_SECRET
+        sync: false
+      - key: WHATSAPP_VERIFY_TOKEN
+        sync: false
+      - key: OWNER_PHONE
+        sync: false
+      - key: OWNER_WHATSAPP
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false
+      - key: SMTP_FROM
+        sync: false
+      - key: NOTIFY_EMAIL
+        sync: false

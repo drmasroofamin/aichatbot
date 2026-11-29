@@ -1,14 +1,20 @@
 import { createServer } from 'node:http';
 import { resolve, extname, sep } from 'node:path';
 import { readFile } from 'node:fs/promises';
-import { businesses, publicBusiness, getBusiness } from './catalog.js';
-import { processChat, answerWithAI } from './chat.js';
-import { equalSecret, validSignature, whatsappReady, extractMessages, handleWhatsAppMessage } from './whatsapp.js';
+import { businessesForProfile, publicBusiness } from './catalog.js';
+import { processChat, completeChat } from './chat.js';
+import { equalSecret, validSignature, whatsappReady, extractMessages, handleWhatsAppMessage, sendWhatsApp as deliverWhatsApp } from './whatsapp.js';
+import { resolveProfile } from './profile.js';
+import { contactsFromConfig } from './sunriseai.js';
+import { smtpConfigured } from './notify.js';
 
 export function configFromEnv(env = process.env) {
+  const profile = resolveProfile(env);
   return {
-    production: env.NODE_ENV === 'production', adminToken: env.APP_ADMIN_TOKEN || '', aiKey: env.OPENAI_API_KEY || '', aiModel: env.OPENAI_MODEL || 'gpt-4.1-mini',
-    waToken: env.WHATSAPP_ACCESS_TOKEN || '', waPhoneId: env.WHATSAPP_PHONE_NUMBER_ID || '', waVerify: env.WHATSAPP_VERIFY_TOKEN || '', waSecret: env.WHATSAPP_APP_SECRET || '', waBusinessId: env.WHATSAPP_BUSINESS_ID || 'lovelyresorts', waVersion: env.WHATSAPP_GRAPH_VERSION || 'v23.0',
+    production: env.NODE_ENV === 'production', profile, adminToken: env.APP_ADMIN_TOKEN || '', aiKey: env.OPENAI_API_KEY || '', aiModel: env.OPENAI_MODEL || 'gpt-4.1-mini',
+    waToken: env.WHATSAPP_ACCESS_TOKEN || '', waPhoneId: env.WHATSAPP_PHONE_NUMBER_ID || env.PHONE_NUMBER_ID || '', waVerify: env.WHATSAPP_VERIFY_TOKEN || env.VERIFY_TOKEN || '', waSecret: env.WHATSAPP_APP_SECRET || env.APP_SECRET || '', waBusinessId: profile === 'sunriseai' ? 'sunriseai' : (env.WHATSAPP_BUSINESS_ID || 'lovelyresorts'), waVersion: env.WHATSAPP_GRAPH_VERSION || 'v23.0',
+    ownerPhone: env.OWNER_PHONE || '', ownerEmail: env.OWNER_EMAIL || 'sunrisesolution93@gmail.com', ownerWhatsApp: env.OWNER_WHATSAPP || '', calendlyUrl: env.CALENDLY_URL || 'https://calendly.com/sunrisesolution93/30min',
+    smtpHost: env.SMTP_HOST || '', smtpPort: env.SMTP_PORT || '587', smtpUser: env.SMTP_USER || '', smtpPass: env.SMTP_PASS || '', smtpFrom: env.SMTP_FROM || '', notifyEmail: env.NOTIFY_EMAIL || '',
   };
 }
 async function readBody(req) {
@@ -20,7 +26,7 @@ async function readBody(req) {
 function json(res, code, value) { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(value)); }
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.woff2': 'font/woff2' };
 
-export function createApp({ store, config = configFromEnv(), vite, staticDir = resolve('dist'), sendWhatsApp } = {}) {
+export function createApp({ store, config = configFromEnv(), vite, staticDir = resolve('dist'), sendWhatsApp = deliverWhatsApp, sendMail } = {}) {
   if (!store) throw new Error('A store is required');
   if (config.production && config.adminToken.length < 24) throw new Error('Set APP_ADMIN_TOKEN to a random value of at least 24 characters before production startup.');
   const buckets = new Map();
@@ -36,8 +42,8 @@ export function createApp({ store, config = configFromEnv(), vite, staticDir = r
     res.setHeader('X-Content-Type-Options','nosniff'); res.setHeader('Referrer-Policy','same-origin'); res.setHeader('X-Frame-Options','DENY');
     try {
       const url = new URL(req.url,'http://localhost');
-      if (req.method === 'GET' && url.pathname === '/api/health') return json(res,200,{ ok: true, whatsappConfigured: whatsappReady(config), aiConfigured: Boolean(config.aiKey), demo: true });
-      if (req.method === 'GET' && url.pathname === '/api/businesses') return json(res,200,{ businesses: businesses.map(publicBusiness) });
+      if (req.method === 'GET' && url.pathname === '/api/health') return json(res,200,{ ok: true, profile: config.profile || 'lovelyresorts', whatsappConfigured: whatsappReady(config), aiConfigured: Boolean(config.aiKey), notifications: { email: smtpConfigured(config), whatsapp: /^\d{8,15}$/.test(String(config.ownerWhatsApp || '').replace(/\D/g, '')) }, demo: (config.profile || 'lovelyresorts') !== 'sunriseai' });
+      if (req.method === 'GET' && url.pathname === '/api/businesses') return json(res,200,{ businesses: businessesForProfile(config.profile || 'lovelyresorts').map(publicBusiness) });
       if (req.method === 'GET' && url.pathname === '/api/bookings') {
         const auth = req.headers.authorization || '';
         if (config.adminToken ? !equalSecret(auth,`Bearer ${config.adminToken}`) : !['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress)) return json(res,401,{ error: 'Owner access required. Enter your admin token in settings.' });
@@ -48,12 +54,8 @@ export function createApp({ store, config = configFromEnv(), vite, staticDir = r
         if (!req.headers['content-type']?.includes('application/json')) return json(res,415,{ error: 'Send a JSON body.' });
         const input = (await readBody(req)).parse();
         if (!input || typeof input !== 'object' || Array.isArray(input)) return json(res,400,{ error: 'Send a chat message object.' });
-        const result = store.transaction(() => processChat(store,{ businessId: input.businessId,sessionId: input.sessionId,message: input.message }));
-        if (result.unanswered && config.aiKey) {
-          try { result.messages = [{ text: await answerWithAI(getBusiness(input.businessId), input.message, config.aiKey, config.aiModel) }]; }
-          catch { result.aiFallback = true; }
-        }
-        delete result.unanswered;
+        const result = store.transaction(() => processChat(store,{ businessId: input.businessId,sessionId: input.sessionId,message: input.message }, { profile: config.profile || 'lovelyresorts', contacts: contactsFromConfig(config) }));
+        await completeChat(result, config, { sendWhatsApp, sendMail, question: input.message, businessId: input.businessId, contacts: contactsFromConfig(config) });
         return json(res,200,result);
       }
       if (url.pathname === '/api/whatsapp/webhook') {
@@ -69,7 +71,7 @@ export function createApp({ store, config = configFromEnv(), vite, staticDir = r
           // Serialize each sender so retried deliveries cannot advance the flow twice.
           for (const msg of messages) {
             const previous = inFlight.get(msg.from) || Promise.resolve();
-            const work = previous.catch(() => {}).then(() => handleWhatsAppMessage(store,msg,config,sendWhatsApp));
+            const work = previous.catch(() => {}).then(() => handleWhatsAppMessage(store,msg,config,sendWhatsApp,{ sendMail }));
             inFlight.set(msg.from,work);
             try { await work; } finally { if (inFlight.get(msg.from) === work) inFlight.delete(msg.from); }
           }

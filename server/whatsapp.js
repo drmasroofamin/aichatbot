@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual, createHash } from 'node:crypto';
-import { processChat, answerWithAI } from './chat.js';
+import { processChat, completeChat } from './chat.js';
 import { getBusiness } from './catalog.js';
+import { contactsFromConfig } from './sunriseai.js';
 
 export function equalSecret(a, b) {
   if (typeof a !== 'string' || typeof b !== 'string' || !a || !b) return false;
@@ -23,25 +24,36 @@ export function extractMessages(payload, phoneId) {
     }));
   });
 }
-export async function handleWhatsAppMessage(store, incoming, config, send = sendWhatsApp) {
+function unsupportedText(config) {
+  return config.profile === 'sunriseai'
+    ? 'Please send a text message. I can help you choose a service, or you can say "Talk to Masroof".'
+    : 'Please send a text message. I can help you explore stays and save a booking enquiry.';
+}
+export async function handleWhatsAppMessage(store, incoming, config, send = sendWhatsApp, hooks = {}) {
   let event = store.getEvent(incoming.id);
   if (event?.sent) return;
   if (!event) {
     const response = store.transaction(() => {
       const sender = createHash('sha256').update(`${config.waBusinessId}:${incoming.from}`).digest('hex');
-      const result = incoming.supported ? processChat(store, { businessId: config.waBusinessId, sessionId: store.getChannel(sender), message: incoming.text, source: 'whatsapp', senderPhone: incoming.from }) : { messages: [{ text: 'Please send a text message. I can help you explore stays and save a booking enquiry.' }], quickReplies: [] };
+      const result = incoming.supported ? processChat(store, { businessId: config.waBusinessId, sessionId: store.getChannel(sender), message: incoming.text, source: 'whatsapp', senderPhone: incoming.from }, { profile: config.profile || 'lovelyresorts', contacts: contactsFromConfig(config) }) : { messages: [{ text: unsupportedText(config) }], quickReplies: [] };
       if (result.sessionId) store.setChannel(sender, result.sessionId);
-      store.saveEvent(incoming.id,result);
+      store.saveEvent(incoming.id, result);
       return result;
     });
-    if (response.unanswered && config.aiKey) {
-      try { response.messages = [{ text: await answerWithAI(getBusiness(config.waBusinessId), incoming.text, config.aiKey, config.aiModel) }]; store.updateEvent(incoming.id,response); }
-      catch { /* The saved guided reply remains usable if the AI provider is unavailable. */ }
-    }
-    event = { response, sent: false };
+    event = { response, sent: false, notified: false };
+  }
+  const pendingNotice = !event.notified && event.response.ownerNotice;
+  const pendingAi = !event.notified && event.response.unanswered && config.aiKey;
+  if (pendingNotice || pendingAi) {
+    await completeChat(event.response, config, { sendWhatsApp: send, sendMail: hooks.sendMail, question: incoming.text, businessId: config.waBusinessId, contacts: contactsFromConfig(config) });
+    store.updateEvent(incoming.id, event.response);
+    if (pendingNotice) store.markNotified(incoming.id);
+  } else {
+    delete event.response.unanswered;
+    delete event.response.followUp;
   }
   const body = event.response.messages.map(m => m.text).join('\n\n') + (event.response.quickReplies?.length ? `\n\nReply with: ${event.response.quickReplies.join(' · ')}` : '');
-  await send(incoming.from,body,config);
+  await send(incoming.from, body, config);
   store.markSent(incoming.id);
 }
 export async function sendWhatsApp(to, body, c) {

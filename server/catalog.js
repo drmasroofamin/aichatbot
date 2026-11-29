@@ -1,3 +1,5 @@
+import { sunriseBusiness } from './sunriseai.js';
+
 // Illustrative businesses and rates. Replace with consented business information before launch.
 export const businesses = [
   {
@@ -35,5 +37,6 @@ export const businesses = [
     faqs: { breakfast: 'Meals are not included in the sample day-trip prices.', parking: 'Ask the operator to confirm parking fees, entry tickets, and any local taxi requirements.', transfer: 'Airport pickup can be requested separately. The operator must confirm the final quote and availability.' },
   },
 ];
-export function getBusiness(id) { return businesses.find(b => b.id === id); }
-export function publicBusiness(b) { const { faqs, ...publicFields } = b; return publicFields; }
+export function getBusiness(id) { return businesses.find(b => b.id === id) || (id === sunriseBusiness.id ? sunriseBusiness : undefined); }
+export function businessesForProfile(profile) { return profile === 'sunriseai' ? [sunriseBusiness] : businesses; }
+export function publicBusiness(b) { const { faqs, knowledge, aiSystem, ...publicFields } = b; return publicFields; }
